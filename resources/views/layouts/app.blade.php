@@ -8,9 +8,9 @@
     <title>{{ config('app.name', 'Laravel') }}</title>
 
    
-    <script src="{{ Storage::url('js/jquery-3.6.0.min.js') }}"></script>
-    <link href="{{ Storage::url('css/select2.min.css') }}" rel="stylesheet"/>
-    <script src="{{ Storage::url('js/select2.min.js') }}" defer></script>
+    <script src="{{ asset('js/jquery-3.6.0.min.js') }}"></script>
+    <link href="{{ asset('css/select2.min.css') }}" rel="stylesheet"/>
+    <script src="{{ asset('js/select2.min.js') }}" defer></script>
     <!-- Scripts -->
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 
