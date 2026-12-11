@@ -15,7 +15,9 @@ use App\Models\PatientEmergencyTreatment;
 use App\Models\PatientTest;
 use App\Models\PatientTestCart;
 use App\Services\PatientImportSnapshotReader;
+use App\Services\PatientImportSnapshotRestorer;
 use Carbon\Carbon;
+use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -543,8 +545,10 @@ class PatientController extends Controller
         }
     }
 
-    public function proceed(Patient $patient)
+    public function proceed(Patient $patient, PatientImportSnapshotRestorer $snapshotRestorer): View
     {
+        $snapshotRestorer->restoreLatest($patient);
+
         return view('patient.proceed', compact('patient'));
     }
 
@@ -943,8 +947,10 @@ class PatientController extends Controller
         }
     }
 
-    public function emergency_treatment(Patient $patient)
+    public function emergency_treatment(Patient $patient, PatientImportSnapshotRestorer $snapshotRestorer): View
     {
+        $snapshotRestorer->restoreLatest($patient);
+
         // get all disease sort by name
         $diseases = DB::table('diseases')->orderBy('name', 'asc')->get();
 

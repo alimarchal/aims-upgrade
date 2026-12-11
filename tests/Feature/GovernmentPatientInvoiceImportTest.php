@@ -927,6 +927,99 @@ it('shows archived patient and invoice data to non-super-admin users across sear
         ->assertDontSee('Archived');
 });
 
+it('restores only the current patient snapshot when opening a patient action', function (string $routeName) {
+    Permission::findOrCreate('create invoices', 'sanctum');
+    Permission::findOrCreate('create chits', 'sanctum');
+
+    $administratorRole = Role::findOrCreate('Administrator', 'sanctum');
+    $administratorRole->syncPermissions([
+        'view patients',
+        'create invoices',
+        'create chits',
+    ]);
+    $administrator = User::factory()->create();
+    $administrator->assignRole($administratorRole);
+    $this->actingAs($administrator);
+
+    $batchId = (string) Str::uuid();
+    $patientSnapshot = (array) DB::table('patients')->where('id', $this->patient->id)->first();
+    $invoiceSnapshot = (array) DB::table('invoices')->where('id', $this->invoice->id)->first();
+    $patientTestSnapshot = (array) DB::table('patient_tests')->where('id', $this->patientTest->id)->first();
+
+    DB::table('patients_import')->insert(array_merge($patientSnapshot, [
+        'first_name' => 'Imported',
+        'last_name' => 'Patient',
+        'import_batch_id' => $batchId,
+        'archived_at' => now(),
+    ]));
+    DB::table('invoices_improt')->insert(array_merge($invoiceSnapshot, [
+        'total_amount' => 6000,
+        'import_batch_id' => $batchId,
+        'archived_at' => now(),
+    ]));
+    DB::table('patient_tests_import')->insert(array_merge($patientTestSnapshot, [
+        'total_amount' => 6000,
+        'import_batch_id' => $batchId,
+        'archived_at' => now(),
+    ]));
+    $otherPatient = Patient::factory()->create([
+        'user_id' => $this->user->id,
+        'first_name' => 'Other',
+    ]);
+    $otherPatientSnapshot = (array) DB::table('patients')->where('id', $otherPatient->id)->first();
+    DB::table('patients_import')->insert(array_merge($otherPatientSnapshot, [
+        'import_batch_id' => $batchId,
+        'archived_at' => now(),
+    ]));
+
+    DB::table('patients')->where('id', $this->patient->id)->update([
+        'first_name' => 'Live',
+        'last_name' => 'Patient',
+    ]);
+    DB::table('invoices')->where('id', $this->invoice->id)->update(['total_amount' => 0]);
+    DB::table('patient_tests')->where('id', $this->patientTest->id)->update(['total_amount' => 0]);
+
+    $this->get(route($routeName, $this->patient->id))
+        ->assertSuccessful()
+        ->assertSee('Imported')
+        ->assertSessionMissing('success');
+
+    $restoredPatient = (array) DB::table('patients')->where('id', $this->patient->id)->first();
+    $restoredInvoice = (array) DB::table('invoices')->where('id', $this->invoice->id)->first();
+    $restoredPatientTest = (array) DB::table('patient_tests')->where('id', $this->patientTest->id)->first();
+
+    expect($restoredPatient['first_name'])->toBe('Imported')
+        ->and((float) $restoredInvoice['total_amount'])->toBe(6000.0)
+        ->and((float) $restoredPatientTest['total_amount'])->toBe(6000.0)
+        ->and(DB::table('patients_import')->where('id', $this->patient->id)->where('import_batch_id', $batchId)->exists())->toBeFalse()
+        ->and(DB::table('invoices_improt')->where('patient_id', $this->patient->id)->where('import_batch_id', $batchId)->exists())->toBeFalse()
+        ->and(DB::table('patient_tests_import')->where('patient_id', $this->patient->id)->where('import_batch_id', $batchId)->exists())->toBeFalse()
+        ->and(DB::table('patients_import')->where('id', $otherPatient->id)->where('import_batch_id', $batchId)->exists())->toBeTrue();
+})->with([
+    'make invoice' => 'patient.proceed',
+    'issue new chit' => 'patient.issue-new-chit',
+    'emergency treatment' => 'patient.emergency_treatment',
+]);
+
+it('does not automatically restore an archived snapshot for super admins', function () {
+    $batchId = (string) Str::uuid();
+    $patientSnapshot = (array) DB::table('patients')->where('id', $this->patient->id)->first();
+
+    DB::table('patients_import')->insert(array_merge($patientSnapshot, [
+        'first_name' => 'Imported',
+        'import_batch_id' => $batchId,
+        'archived_at' => now(),
+    ]));
+    DB::table('patients')->where('id', $this->patient->id)->update([
+        'first_name' => 'Live',
+    ]);
+
+    $this->get(route('patient.proceed', $this->patient->id))->assertSuccessful();
+
+    expect(DB::table('patients')->where('id', $this->patient->id)->value('first_name'))->toBe('Live')
+        ->and(DB::table('patients_import')->where('id', $this->patient->id)->where('import_batch_id', $batchId)->exists())->toBeTrue();
+});
+
 it('allows archive users to search and restore, and blocks users without archive permission', function () {
     $patientBeforeImport = (array) DB::table('patients')->where('id', $this->patient->id)->first();
     DB::table('patients_import')->insert(array_merge($patientBeforeImport, [

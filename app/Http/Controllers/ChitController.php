@@ -9,7 +9,9 @@ use App\Models\Department;
 use App\Models\FeeType;
 use App\Models\Patient;
 use App\Services\PatientImportSnapshotReader;
+use App\Services\PatientImportSnapshotRestorer;
 use Carbon\Carbon;
+use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -31,8 +33,10 @@ class ChitController extends Controller
         return view('invoices.issued_invoices', compact('patient'));
     }
 
-    public function issue_new_chit(Patient $patient)
+    public function issue_new_chit(Patient $patient, PatientImportSnapshotRestorer $snapshotRestorer): View
     {
+        $snapshotRestorer->restoreLatest($patient);
+
         return view('chit.issue_new_chit', compact('patient'));
     }
 
