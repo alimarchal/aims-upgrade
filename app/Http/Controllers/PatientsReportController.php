@@ -2,14 +2,13 @@
 
 namespace App\Http\Controllers;
 
-use App\Http\Requests\LabPatientsReportRequest;
+use App\Http\Requests\PatientsReportRequest;
 use App\Models\FeeCategory;
 use App\Models\FeeType;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Query\Builder;
-use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -19,27 +18,20 @@ use Mpdf\Mpdf;
 use Mpdf\Output\Destination;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
-class LabPatientsReportController extends Controller
+class PatientsReportController extends Controller
 {
-    /**
-     * Fee categories that make up the lab: Haematology, Bio Chemistry, Microbiology, Serology and Clinical Pathology.
-     *
-     * @var list<int>
-     */
-    public const LAB_FEE_CATEGORY_IDS = [8, 9, 10, 11, 12];
-
     private const ROWS_PER_SCREEN_PAGE = 100;
 
     private const PDF_ROWS_PER_CHUNK = 200;
 
     private const PDF_MEMORY_LIMIT = '1024M';
 
-    public function index(LabPatientsReportRequest $request): View|StreamedResponse
+    public function index(PatientsReportRequest $request): View|StreamedResponse
     {
         $options = $this->filterOptions();
 
         if (! $request->hasDateRange()) {
-            return view('reports.lab-patients.index', [...$options, 'searched' => false]);
+            return view('reports.patients-report.index', [...$options, 'searched' => false]);
         }
 
         [$startAt, $endAt] = $this->dateRange($request);
@@ -58,40 +50,53 @@ class LabPatientsReportController extends Controller
             $rows[] = $this->present($patient, $patients->firstItem() + $offset);
         }
 
-        return view('reports.lab-patients.index', [
+        return view('reports.patients-report.index', [
             ...$options,
             'searched' => true,
             'patients' => $patients,
             'rows' => $rows,
-            'summary' => $this->summary($startAt, $endAt, $filters),
+            'summary' => $request->wantsSummary() ? $this->summary($startAt, $endAt, $filters) : null,
             'appliedFilters' => $this->describeFilters($filters, $options),
             'period' => $this->describePeriod($startAt, $endAt),
         ]);
     }
 
     /**
-     * The lab tests in the range that match every filter: one row per test.
+     * Every billed test and every issued chit in the range that matches the filters, one row each.
+     *
+     * Columns: kind ('test' or 'chit'), patient_id, fee_type_id, item, fee_category_id, reference_id
+     * (invoice id for a test, chit id for a chit), issued_by_id, visited_at, department (chits only).
      *
      * @param  array<string, mixed>  $filters
      */
-    public function filteredTests(Carbon $startAt, Carbon $endAt, array $filters): Builder
+    public function visitsQuery(Carbon $startAt, Carbon $endAt, array $filters): Builder
     {
-        return DB::table('patient_tests as pt')
-            ->join('fee_types as ft', function (JoinClause $join): void {
-                $join->on('ft.id', '=', 'pt.fee_type_id')->where('ft.status', 'Normal');
-            })
-            ->join('patients as p', 'p.id', '=', 'pt.patient_id')
+        $tests = DB::table('patient_tests as pt')
+            ->join('fee_types as ft', 'ft.id', '=', 'pt.fee_type_id')
             ->leftJoin('invoices as i', 'i.id', '=', 'pt.invoice_id')
-            ->whereIn('ft.fee_category_id', $filters['category_ids'] ?? self::LAB_FEE_CATEGORY_IDS)
+            ->where('ft.status', 'Normal')
             ->where('pt.status', 'Normal')
             ->whereNull('pt.deleted_at')
-            ->whereNull('p.deleted_at')
             ->whereBetween('pt.created_at', [$startAt, $endAt])
-            ->when($filters['test_ids'] ?? null, fn (Builder $query, array $testIds) => $query->whereIn('pt.fee_type_id', $testIds))
+            ->selectRaw("'test' AS kind, pt.patient_id, pt.fee_type_id, ft.type AS item, ft.fee_category_id, pt.invoice_id AS reference_id, i.user_id AS issued_by_id, pt.created_at AS visited_at, CAST(NULL AS varchar) AS department");
+
+        $chits = DB::table('chits as c')
+            ->join('fee_types as ft', 'ft.id', '=', 'c.fee_type_id')
+            ->leftJoin('departments as d', 'd.id', '=', 'c.department_id')
+            ->whereNull('c.deleted_at')
+            ->whereBetween('c.issued_date', [$startAt, $endAt])
+            ->selectRaw("'chit' AS kind, c.patient_id, c.fee_type_id, ft.type AS item, ft.fee_category_id, c.id AS reference_id, c.user_id AS issued_by_id, c.issued_date AS visited_at, d.name AS department");
+
+        return DB::query()
+            ->fromSub($tests->unionAll($chits), 'v')
+            ->join('patients as p', 'p.id', '=', 'v.patient_id')
+            ->whereNull('p.deleted_at')
+            ->when($filters['category_ids'] ?? null, fn (Builder $query, array $ids) => $query->whereIn('v.fee_category_id', $ids))
+            ->when($filters['test_ids'] ?? null, fn (Builder $query, array $ids) => $query->whereIn('v.fee_type_id', $ids))
             ->when(isset($filters['sex']), fn (Builder $query) => $query->where('p.sex', $filters['sex'] === '1'))
             ->when(isset($filters['age_from']), fn (Builder $query) => $query->whereRaw($this->ageInYearsSql().' >= ?', [$filters['age_from']]))
             ->when(isset($filters['age_to']), fn (Builder $query) => $query->whereRaw($this->ageInYearsSql().' <= ?', [$filters['age_to']]))
-            ->when($filters['issued_by'] ?? null, fn (Builder $query, int $userId) => $query->where('i.user_id', $userId))
+            ->when($filters['issued_by'] ?? null, fn (Builder $query, int $userId) => $query->where('v.issued_by_id', $userId))
             ->when($filters['registered_by'] ?? null, fn (Builder $query, int $userId) => $query->where('p.user_id', $userId))
             ->when($filters['address'] ?? null, fn (Builder $query, string $address) => $query->where('p.address', 'ILIKE', '%'.$address.'%'))
             ->when($filters['search'] ?? null, function (Builder $query, string $search): void {
@@ -111,15 +116,17 @@ class LabPatientsReportController extends Controller
     }
 
     /**
-     * One row per patient who had at least one matching lab test in the range, oldest visit first.
+     * One row per patient with at least one matching test or chit in the range, earliest visit first.
      *
      * @param  array<string, mixed>  $filters
      */
     public function patientsQuery(Carbon $startAt, Carbon $endAt, array $filters): Builder
     {
-        return $this->filteredTests($startAt, $endAt, $filters)
+        $chitLabel = "v.item || COALESCE(' (' || v.department || ')', '')";
+
+        return $this->visitsQuery($startAt, $endAt, $filters)
             ->leftJoin('users as ru', 'ru.id', '=', 'p.user_id')
-            ->leftJoin('users as iu', 'iu.id', '=', 'i.user_id')
+            ->leftJoin('users as iu', 'iu.id', '=', 'v.issued_by_id')
             ->groupBy('p.id')
             ->select([
                 'p.id', 'p.title', 'p.first_name', 'p.last_name', 'p.relationship_title', 'p.father_husband_name',
@@ -127,38 +134,41 @@ class LabPatientsReportController extends Controller
                 'p.cnic', 'p.address', 'p.registration_date', 'p.created_at as registered_at',
             ])
             ->selectRaw('MAX(ru.name) AS registered_by')
-            ->selectRaw("string_agg(DISTINCT ft.type, ', ' ORDER BY ft.type) AS tests")
-            ->selectRaw("string_agg(DISTINCT pt.invoice_id::text, ', ') AS invoice_ids")
+            ->selectRaw("string_agg(DISTINCT v.item, ', ' ORDER BY v.item) FILTER (WHERE v.kind = 'test') AS tests")
+            ->selectRaw("string_agg(DISTINCT {$chitLabel}, ', ' ORDER BY {$chitLabel}) FILTER (WHERE v.kind = 'chit') AS chits")
+            ->selectRaw("string_agg(DISTINCT v.reference_id::text, ', ') FILTER (WHERE v.kind = 'test') AS invoice_ids")
+            ->selectRaw("string_agg(DISTINCT v.reference_id::text, ', ') FILTER (WHERE v.kind = 'chit') AS chit_ids")
             ->selectRaw("string_agg(DISTINCT iu.name, ', ' ORDER BY iu.name) AS issued_by")
-            ->selectRaw("string_agg(DISTINCT to_char(pt.created_at, 'YYYY-MM-DD HH24:MI'), ',') AS visit_times")
-            ->orderByRaw('MIN(pt.created_at)')
+            ->selectRaw("string_agg(DISTINCT to_char(v.visited_at, 'YYYY-MM-DD HH24:MI'), ',') AS visit_times")
+            ->orderByRaw('MIN(v.visited_at)')
             ->orderBy('p.id');
     }
 
     /**
-     * Patients and tests per lab category, plus overall totals, for the same filters.
+     * Patients and tests/chits per fee category, plus overall totals, for the same filters.
      *
      * @param  array<string, mixed>  $filters
-     * @return array{categories: list<array{name: string, patients: int, tests: int}>, patients: int, invoices: int, tests: int}
+     * @return array{categories: list<array{name: string, patients: int, items: int}>, patients: int, invoices: int, tests: int, chits: int}
      */
     public function summary(Carbon $startAt, Carbon $endAt, array $filters): array
     {
-        $categories = $this->filteredTests($startAt, $endAt, $filters)
-            ->join('fee_categories as fc', 'fc.id', '=', 'ft.fee_category_id')
+        $categories = $this->visitsQuery($startAt, $endAt, $filters)
+            ->join('fee_categories as fc', 'fc.id', '=', 'v.fee_category_id')
             ->groupBy('fc.id', 'fc.name')
             ->orderBy('fc.name')
             ->select('fc.name')
-            ->selectRaw('COUNT(DISTINCT pt.patient_id) AS patients, COUNT(*) AS tests')
+            ->selectRaw('COUNT(DISTINCT v.patient_id) AS patients, COUNT(*) AS items')
             ->get()
             ->map(fn (object $category): array => [
                 'name' => $category->name,
                 'patients' => (int) $category->patients,
-                'tests' => (int) $category->tests,
+                'items' => (int) $category->items,
             ])
             ->all();
 
-        $totals = $this->filteredTests($startAt, $endAt, $filters)
-            ->selectRaw('COUNT(DISTINCT pt.patient_id) AS patients, COUNT(DISTINCT pt.invoice_id) AS invoices, COUNT(*) AS tests')
+        $totals = $this->visitsQuery($startAt, $endAt, $filters)
+            ->selectRaw("COUNT(DISTINCT v.patient_id) AS patients, COUNT(DISTINCT v.reference_id) FILTER (WHERE v.kind = 'test') AS invoices")
+            ->selectRaw("COUNT(*) FILTER (WHERE v.kind = 'test') AS tests, COUNT(*) FILTER (WHERE v.kind = 'chit') AS chits")
             ->first();
 
         return [
@@ -166,13 +176,14 @@ class LabPatientsReportController extends Controller
             'patients' => (int) $totals->patients,
             'invoices' => (int) $totals->invoices,
             'tests' => (int) $totals->tests,
+            'chits' => (int) $totals->chits,
         ];
     }
 
     /**
      * Turn a patient row into the display values shared by the screen and the PDF.
      *
-     * @return array{number: int, mr_no: string, registered_on: string, name: string, father_husband: string, age_sex: string, dob: string, blood_group: string, mobile: string, phone: string, email: string, cnic: string, address: string, tests: string, invoice_ids: string, visit_times: string, registered_by: string, issued_by: string}
+     * @return array{number: int, mr_no: string, registered_on: string, name: string, father_husband: string, age_sex: string, dob: string, blood_group: string, mobile: string, phone: string, email: string, cnic: string, address: string, tests: string, chits: string, invoice_ids: string, chit_ids: string, visit_times: string, registered_by: string, issued_by: string}
      */
     public function present(object $patient, int $number): array
     {
@@ -203,7 +214,9 @@ class LabPatientsReportController extends Controller
             'cnic' => $this->clean(str_replace('-', '', (string) $patient->cnic)) === '' ? '' : trim((string) $patient->cnic),
             'address' => $this->clean($patient->address),
             'tests' => (string) $patient->tests,
+            'chits' => (string) $patient->chits,
             'invoice_ids' => (string) $patient->invoice_ids,
+            'chit_ids' => (string) $patient->chit_ids,
             'visit_times' => $visitTimes,
             'registered_by' => (string) $patient->registered_by,
             'issued_by' => (string) $patient->issued_by,
@@ -216,17 +229,23 @@ class LabPatientsReportController extends Controller
      * @param  array<string, mixed>  $filters
      * @param  array{categories: Collection<int, FeeCategory>, tests: Collection<int, FeeType>, users: Collection<int, User>}  $options
      */
-    private function pdf(LabPatientsReportRequest $request, Carbon $startAt, Carbon $endAt, array $filters, array $options): StreamedResponse
+    private function pdf(PatientsReportRequest $request, Carbon $startAt, Carbon $endAt, array $filters, array $options): StreamedResponse
     {
         set_time_limit(0);
-        // mPDF keeps every page in memory until the file is written; a month of lab patients needs a few hundred MB.
+        // mPDF keeps every page in memory until the file is written; a busy month needs a few hundred MB.
         ini_set('memory_limit', self::PDF_MEMORY_LIMIT);
 
         $tempDir = storage_path('app/mpdf');
         File::ensureDirectoryExists($tempDir);
 
-        $summary = $this->summary($startAt, $endAt, $filters);
         $period = $this->describePeriod($startAt, $endAt);
+        $appliedFilters = $this->describeFilters($filters, $options);
+        $summary = $request->wantsSummary() ? $this->summary($startAt, $endAt, $filters) : null;
+        $total = $summary['patients'] ?? DB::query()->fromSub($this->patientsQuery($startAt, $endAt, $filters), 'patients')->count();
+
+        // Room for the title block, plus a line for the filters, plus the column headings on list pages.
+        $titleHeight = 24 + ($appliedFilters === [] ? 0 : 5);
+        $listMarginTop = $titleHeight + 11;
 
         $fontData = (new FontVariables)->getDefaults()['fontdata'];
         $fontData['dejavusanscondensed']['useOTL'] = 0;
@@ -237,7 +256,7 @@ class LabPatientsReportController extends Controller
             'format' => 'A4-L',
             'margin_left' => 8,
             'margin_right' => 8,
-            'margin_top' => 30,
+            'margin_top' => $summary === null ? $listMarginTop : $titleHeight + 4,
             'margin_bottom' => 12,
             'margin_header' => 6,
             'margin_footer' => 5,
@@ -248,33 +267,36 @@ class LabPatientsReportController extends Controller
         $mpdf->packTableData = true;
         $mpdf->simpleTables = true;
         $mpdf->useSubstitutions = false;
-        $mpdf->SetTitle("Lab Patients Report {$period}");
+        $mpdf->SetTitle("Patients Report {$period}");
+        $mpdf->WriteHTML(view('reports.patients-report.pdf-styles')->render(), HTMLParserMode::HEADER_CSS);
+        $mpdf->SetHTMLFooter('<div style="font-size:7.5pt;text-align:center;">Page {PAGENO} of {nbpg}</div>');
 
         $logo = storage_path('app/public/Aimsa8.png');
         $header = [
             'logo' => File::exists($logo) ? $logo : null,
             'period' => $period,
-            'total' => $summary['patients'],
+            'total' => $total,
+            'appliedFilters' => $appliedFilters,
         ];
 
-        $mpdf->WriteHTML(view('reports.lab-patients.pdf-styles')->render(), HTMLParserMode::HEADER_CSS);
-        $mpdf->SetHTMLHeader(view('reports.lab-patients.pdf-header', [...$header, 'withColumns' => false])->render());
-        $mpdf->SetHTMLFooter('<div style="font-size:7.5pt;text-align:center;">Lab = Haematology, Bio Chemistry, Microbiology, Serology, Clinical Pathology &nbsp;|&nbsp; Page {PAGENO} of {nbpg}</div>');
-        $mpdf->WriteHTML(view('reports.lab-patients.pdf-summary', [
-            'summary' => $summary,
-            'appliedFilters' => $this->describeFilters($filters, $options),
-        ])->render(), HTMLParserMode::HTML_BODY);
+        if ($summary !== null) {
+            $mpdf->SetHTMLHeader(view('reports.patients-report.pdf-header', [...$header, 'withColumns' => false])->render());
+            $mpdf->WriteHTML(view('reports.patients-report.pdf-summary', ['summary' => $summary])->render(), HTMLParserMode::HTML_BODY);
+        }
 
-        // From page 2 the column headings sit in the page header, so each chunk below can be its own
+        // On list pages the column headings sit in the page header, so each chunk below can be its own
         // small table: mPDF then frees every chunk instead of holding the whole list in memory.
-        $mpdf->SetHTMLHeader(view('reports.lab-patients.pdf-header', [...$header, 'withColumns' => true])->render());
-        $mpdf->AddPageByArray(['margin-top' => 32]);
+        $mpdf->SetHTMLHeader(view('reports.patients-report.pdf-header', [...$header, 'withColumns' => true])->render());
+
+        if ($summary !== null) {
+            $mpdf->AddPageByArray(['margin-top' => $listMarginTop]);
+        }
 
         $buffer = '';
         $number = 0;
         foreach ($this->patientsQuery($startAt, $endAt, $filters)->cursor() as $patient) {
             $number++;
-            $buffer .= view('reports.lab-patients.pdf-row', ['row' => $this->present($patient, $number)])->render();
+            $buffer .= view('reports.patients-report.pdf-row', ['row' => $this->present($patient, $number)])->render();
 
             if ($number % self::PDF_ROWS_PER_CHUNK === 0) {
                 $mpdf->WriteHTML('<table class="t">'.$buffer.'</table>', HTMLParserMode::HTML_BODY);
@@ -283,14 +305,14 @@ class LabPatientsReportController extends Controller
         }
 
         if ($number === 0) {
-            $buffer = '<tr><td style="text-align:center;padding:12px;">No lab patients match these filters.</td></tr>';
+            $buffer = '<tr><td style="text-align:center;padding:12px;">No patients match these filters.</td></tr>';
         }
 
         if ($buffer !== '') {
             $mpdf->WriteHTML('<table class="t">'.$buffer.'</table>', HTMLParserMode::HTML_BODY);
         }
 
-        $filename = 'lab-patients-'.$startAt->format('Ymd').'-'.$endAt->format('Ymd').'.pdf';
+        $filename = 'patients-report-'.$startAt->format('Ymd').'-'.$endAt->format('Ymd').'.pdf';
 
         $response = response()->streamDownload(function () use ($mpdf, $filename): void {
             echo $mpdf->Output($filename, Destination::STRING_RETURN);
@@ -309,12 +331,8 @@ class LabPatientsReportController extends Controller
     private function filterOptions(): array
     {
         return [
-            'categories' => FeeCategory::query()->whereIn('id', self::LAB_FEE_CATEGORY_IDS)->orderBy('name')->get(['id', 'name']),
-            'tests' => FeeType::query()
-                ->whereIn('fee_category_id', self::LAB_FEE_CATEGORY_IDS)
-                ->where('status', 'Normal')
-                ->orderBy('type')
-                ->get(['id', 'type', 'fee_category_id']),
+            'categories' => FeeCategory::query()->orderBy('name')->get(['id', 'name']),
+            'tests' => FeeType::query()->where('status', 'Normal')->orderBy('type')->get(['id', 'type', 'fee_category_id']),
             'users' => User::query()->orderBy('name')->get(['id', 'name']),
         ];
     }
@@ -335,7 +353,7 @@ class LabPatientsReportController extends Controller
             $described[] = 'Category: '.$options['categories']->whereIn('id', $filters['category_ids'])->pluck('name')->implode(', ');
         }
         if (isset($filters['test_ids'])) {
-            $described[] = 'Test: '.$options['tests']->whereIn('id', $filters['test_ids'])->pluck('type')->implode(', ');
+            $described[] = 'Test / Chit: '.$options['tests']->whereIn('id', $filters['test_ids'])->pluck('type')->implode(', ');
         }
         if (isset($filters['sex'])) {
             $described[] = 'Sex: '.($filters['sex'] === '1' ? 'Male' : 'Female');
@@ -371,7 +389,7 @@ class LabPatientsReportController extends Controller
     /**
      * @return array{0: Carbon, 1: Carbon}
      */
-    private function dateRange(LabPatientsReportRequest $request): array
+    private function dateRange(PatientsReportRequest $request): array
     {
         return [
             Carbon::parse($request->input('start_date'))->startOfDay(),

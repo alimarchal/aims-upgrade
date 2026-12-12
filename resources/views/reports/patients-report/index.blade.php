@@ -2,14 +2,14 @@
     <style>
         @media print {
             @page { size: landscape; margin: 8mm; }
-            .lab-table th, .lab-table td { font-size: 9px !important; padding: 2px !important; }
+            .report-table th, .report-table td { font-size: 9px !important; padding: 2px !important; }
         }
     </style>
 @endsection
 <x-app-layout>
     <x-slot name="header">
         <h2 class="font-semibold text-xl text-gray-800 leading-tight">
-            Lab Patients Report
+            Patients Report
             <div class="flex justify-center items-center float-right print:hidden">
                 <button onclick="window.print()" class="flex items-center px-4 py-2 text-gray-600 bg-white border rounded-lg focus:outline-none hover:bg-gray-100 transition-colors duration-200 ml-2" title="Print">
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -18,7 +18,7 @@
                 </button>
 
                 @if($searched)
-                    <a href="{{ route('reports.misc.lab-patients', array_merge(request()->except(['page', 'download_token']), ['output' => 'pdf'])) }}"
+                    <a href="{{ route('reports.misc.patients-report', array_merge(request()->except(['page', 'download_token']), ['output' => 'pdf'])) }}"
                        class="flex items-center px-4 py-2 text-gray-600 bg-white border rounded-lg hover:bg-gray-100 transition-colors duration-200 ml-2" title="Download PDF">
                         <span style="font-size: 14px;">Download PDF</span>
                     </a>
@@ -35,9 +35,9 @@
         </h2>
     </x-slot>
 
-    <div class="max-w-7xl mx-auto mt-12 px-4 sm:px-6 lg:px-8 print:hidden" @if($searched) style="display: none" @endif id="filters">
+    <div class="max-w-7xl mx-auto mt-12 px-4 sm:px-6 lg:px-8 print:hidden" style="display: none" id="filters">
         <div class="rounded-xl p-4 bg-white shadow-lg">
-            <form action="{{ route('reports.misc.lab-patients') }}" method="GET" id="report-form">
+            <form action="{{ route('reports.misc.patients-report') }}" method="GET" id="report-form">
                 <input type="hidden" name="download_token" id="download_token" value="">
                 <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
                     <div>
@@ -69,7 +69,7 @@
 
                     <div class="md:col-span-2">
                         <x-label for="category_ids" value="Category" :required="false"/>
-                        <select name="category_ids[]" id="category_ids" multiple class="select2 w-full" style="width: 100%" data-placeholder="All lab categories">
+                        <select name="category_ids[]" id="category_ids" multiple class="select2 w-full" style="width: 100%" data-placeholder="All categories">
                             @foreach($categories as $category)
                                 <option value="{{ $category->id }}" @selected(in_array((string) $category->id, (array) request('category_ids', []), true))>{{ $category->name }}</option>
                             @endforeach
@@ -77,8 +77,8 @@
                     </div>
 
                     <div class="md:col-span-2">
-                        <x-label for="test_ids" value="Test" :required="false"/>
-                        <select name="test_ids[]" id="test_ids" multiple class="select2 w-full" style="width: 100%" data-placeholder="All lab tests">
+                        <x-label for="test_ids" value="Test / Chit" :required="false"/>
+                        <select name="test_ids[]" id="test_ids" multiple class="select2 w-full" style="width: 100%" data-placeholder="All tests and chits">
                             @foreach($categories as $category)
                                 <optgroup label="{{ $category->name }}">
                                     @foreach($tests->where('fee_category_id', $category->id) as $test)
@@ -139,11 +139,18 @@
                         </select>
                     </div>
 
-                    <div class="flex items-end gap-2 md:col-span-2">
+                    <div class="flex items-end">
+                        <label for="show_summary" class="inline-flex items-center gap-2 py-2 text-gray-700">
+                            <input type="checkbox" name="show_summary" id="show_summary" value="1" @checked(request()->boolean('show_summary')) class="rounded border-gray-300">
+                            Show category summary
+                        </label>
+                    </div>
+
+                    <div class="flex items-end gap-2">
                         <button id="search-button" class="bg-blue-500 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded focus:outline-none focus:shadow-outline disabled:opacity-50 disabled:cursor-not-allowed" type="submit">
                             Search
                         </button>
-                        <a href="{{ route('reports.misc.lab-patients') }}" class="py-2 px-4 rounded border text-gray-700 hover:bg-gray-100">Reset</a>
+                        <a href="{{ route('reports.misc.patients-report') }}" class="py-2 px-4 rounded border text-gray-700 hover:bg-gray-100">Reset</a>
                     </div>
                 </div>
             </form>
@@ -176,10 +183,10 @@
                 </div>
 
                 @unless($searched)
-                    <p class="text-center text-gray-500 py-12">Select a date range and press Search.</p>
+                    <p class="text-center text-gray-500 py-12">Click Search Filters, choose a date range and press Search.</p>
                 @else
                     <p class="text-center font-extrabold mb-4">
-                        Lab Patients Report (Pathology): {{ $period }}
+                        Patients Report: {{ $period }}
                         <br>
                         <span>Software Developed By SeeChange Innovative - Contact No: 0335-9991441</span>
                     </p>
@@ -188,38 +195,42 @@
                         <p class="text-center text-sm text-gray-700 mb-4"><span class="font-bold">Filters:</span> {{ implode(' | ', $appliedFilters) }}</p>
                     @endif
 
-                    <div class="flex justify-center mb-6">
-                        <table class="text-sm border-collapse border border-black" id="category-summary">
-                            <thead>
-                            <tr class="bg-gray-100">
-                                <th class="border border-black px-4 py-1 text-left">Category</th>
-                                <th class="border border-black px-4 py-1 text-right">Patients</th>
-                                <th class="border border-black px-4 py-1 text-right">Tests</th>
-                            </tr>
-                            </thead>
-                            <tbody>
-                            @foreach($summary['categories'] as $category)
-                                <tr>
-                                    <td class="border border-black px-4 py-1">{{ $category['name'] }}</td>
-                                    <td class="border border-black px-4 py-1 text-right">{{ number_format($category['patients']) }}</td>
-                                    <td class="border border-black px-4 py-1 text-right">{{ number_format($category['tests']) }}</td>
+                    @if($summary !== null)
+                        <div class="flex justify-center mb-2">
+                            <table class="text-sm border-collapse border border-black" id="category-summary">
+                                <thead>
+                                <tr class="bg-gray-100">
+                                    <th class="border border-black px-4 py-1 text-left">Category</th>
+                                    <th class="border border-black px-4 py-1 text-right">Patients</th>
+                                    <th class="border border-black px-4 py-1 text-right">Tests / Chits</th>
                                 </tr>
-                            @endforeach
-                            <tr class="font-bold">
-                                <td class="border border-black px-4 py-1">Total (unique patients)</td>
-                                <td class="border border-black px-4 py-1 text-right">{{ number_format($summary['patients']) }}</td>
-                                <td class="border border-black px-4 py-1 text-right">{{ number_format($summary['tests']) }}</td>
-                            </tr>
-                            </tbody>
-                        </table>
-                    </div>
+                                </thead>
+                                <tbody>
+                                @foreach($summary['categories'] as $category)
+                                    <tr>
+                                        <td class="border border-black px-4 py-1">{{ $category['name'] }}</td>
+                                        <td class="border border-black px-4 py-1 text-right">{{ number_format($category['patients']) }}</td>
+                                        <td class="border border-black px-4 py-1 text-right">{{ number_format($category['items']) }}</td>
+                                    </tr>
+                                @endforeach
+                                <tr class="font-bold">
+                                    <td class="border border-black px-4 py-1">Total (unique patients)</td>
+                                    <td class="border border-black px-4 py-1 text-right">{{ number_format($summary['patients']) }}</td>
+                                    <td class="border border-black px-4 py-1 text-right">{{ number_format($summary['tests'] + $summary['chits']) }}</td>
+                                </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        <p class="text-center text-xs text-gray-500 mb-4">
+                            Tests: {{ number_format($summary['tests']) }} on {{ number_format($summary['invoices']) }} invoices. Chits: {{ number_format($summary['chits']) }}. A patient seen in more than one category is counted once in the total.
+                        </p>
+                    @endif
                     <p class="text-center text-xs text-gray-500 mb-4">
-                        Invoices: {{ number_format($summary['invoices']) }}. A patient tested in more than one category is counted once in the total.
                         Showing {{ number_format($patients->firstItem() ?? 0) }}–{{ number_format($patients->lastItem() ?? 0) }} of {{ number_format($patients->total()) }} patients; Download PDF for all of them.
                     </p>
 
                     <div class="overflow-x-auto">
-                        <table class="lab-table min-w-full border-collapse border border-black text-xs" style="min-width: 1200px">
+                        <table class="report-table min-w-full border-collapse border border-black text-xs" style="min-width: 1200px">
                             <thead>
                             <tr class="bg-gray-800 text-white">
                                 <th class="border border-black px-2 py-2">#</th>
@@ -229,8 +240,9 @@
                                 <th class="border border-black px-2 py-2 text-left">Mobile<br>Phone · Email</th>
                                 <th class="border border-black px-2 py-2 text-left">CNIC</th>
                                 <th class="border border-black px-2 py-2 text-left">Address</th>
-                                <th class="border border-black px-2 py-2 text-left">Lab Tests</th>
-                                <th class="border border-black px-2 py-2 text-left">Invoice No(s)<br>Visit Date &amp; Time</th>
+                                <th class="border border-black px-2 py-2 text-left">Tests</th>
+                                <th class="border border-black px-2 py-2 text-left">Chits (Department)</th>
+                                <th class="border border-black px-2 py-2 text-left">Invoice / Chit No(s)<br>Visit Date &amp; Time</th>
                                 <th class="border border-black px-2 py-2 text-left">Registered By</th>
                                 <th class="border border-black px-2 py-2 text-left">Issued By</th>
                             </tr>
@@ -246,13 +258,14 @@
                                     <td class="border border-black px-2 py-1">{{ $row['cnic'] }}</td>
                                     <td class="border border-black px-2 py-1">{{ $row['address'] }}</td>
                                     <td class="border border-black px-2 py-1">{{ $row['tests'] }}</td>
-                                    <td class="border border-black px-2 py-1">{{ $row['invoice_ids'] }}<br><span class="text-gray-600">{{ $row['visit_times'] }}</span></td>
+                                    <td class="border border-black px-2 py-1">{{ $row['chits'] }}</td>
+                                    <td class="border border-black px-2 py-1">@if($row['invoice_ids'] !== '')Inv: {{ $row['invoice_ids'] }}<br>@endif @if($row['chit_ids'] !== '')Chit: {{ $row['chit_ids'] }}<br>@endif<span class="text-gray-600">{{ $row['visit_times'] }}</span></td>
                                     <td class="border border-black px-2 py-1">{{ $row['registered_by'] }}</td>
                                     <td class="border border-black px-2 py-1">{{ $row['issued_by'] }}</td>
                                 </tr>
                             @empty
                                 <tr>
-                                    <td colspan="11" class="border border-black px-2 py-6 text-center text-gray-500">No lab patients match these filters.</td>
+                                    <td colspan="12" class="border border-black px-2 py-6 text-center text-gray-500">No patients match these filters.</td>
                                 </tr>
                             @endforelse
                             </tbody>
