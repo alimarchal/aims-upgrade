@@ -7,10 +7,10 @@ use App\Http\Controllers\FeeTypeController;
 use App\Http\Controllers\GovernmentDepartmentController;
 use App\Http\Controllers\GovernmentPatientInvoiceImportController;
 use App\Http\Controllers\InvoiceController;
-use App\Http\Controllers\LabPatientsReportController;
 use App\Http\Controllers\LabTestController;
 use App\Http\Controllers\PatientController;
 use App\Http\Controllers\PatientImportController;
+use App\Http\Controllers\PatientsReportController;
 use App\Http\Controllers\PermissionController;
 use App\Http\Controllers\ReportsController;
 use App\Http\Controllers\RoleController;
@@ -152,7 +152,7 @@ Route::middleware(['auth:sanctum', config('jetstream.auth_session'), 'verified']
         Route::get('reports/misc/department-wise-two', [ReportsController::class, 'department_wise_two'])->name('reports.misc.category-wise-two')->middleware('permission:view department reports');
         Route::get('reports/misc/department-wise-stats', [ReportsController::class, 'department_wise_stats'])->name('reports.misc.department-wise-stats')->middleware('permission:view department wise stats reports');
         Route::get('reports/misc/department-wise-audit', [ReportsController::class, 'department_wise_audit'])->name('reports.misc.department-wise-audit')->middleware('permission:view department wise audit reports');
-        Route::get('reports/misc/lab-patients', [LabPatientsReportController::class, 'index'])->name('reports.misc.lab-patients')->middleware('permission:view lab patients reports');
+        Route::get('reports/misc/patients-report', [PatientsReportController::class, 'index'])->name('reports.misc.patients-report')->middleware('permission:view patients reports');
 
         Route::get('reports/ssp/claims', [ReportsController::class, 'sspClaims'])->name('reports.ssp.claims')->middleware('permission:view ssp reports');
     });
