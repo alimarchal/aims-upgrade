@@ -42,22 +42,43 @@ class ChitController extends Controller
 
     public function issue_new_chit_store(Request $request, Patient $patient)
     {
+        // Without "edit patient entitlement" the chit takes the entitlement from the patient record,
+        // whatever was posted. Only a Sehat Sahulat patient's visit / patient IDs come from the form.
+        $entitlementIsLocked = $request->user()->cannot('edit patient entitlement');
+
+        if ($entitlementIsLocked) {
+            $isSehatSahulatPatient = $patient->government_department_id == 95;
+
+            $request->merge([
+                'government_non_gov' => $patient->government_non_gov,
+                'government_department_id' => $patient->government_department_id,
+                'government_card_no' => $patient->government_card_no,
+                'designation' => $patient->designation,
+                'sehat_sahulat_visit_no' => $isSehatSahulatPatient ? $request->input('sehat_sahulat_visit_no') : null,
+                'sehat_sahulat_patient_id' => $isSehatSahulatPatient ? $request->input('sehat_sahulat_patient_id') : null,
+            ]);
+        }
+
         $request->validate([
             'ipd_opd' => 'required',
             'department_id' => 'required|exists:departments,id',
-            'government_department_id' => 'required_with:government_card_no,designation,sehat_sahulat_visit_no,sehat_sahulat_patient_id',
+            // When locked the values come from the patient record, which the user cannot fix here,
+            // so the department / card no / designation checks only apply to users who may change them.
+            'government_department_id' => $entitlementIsLocked
+                ? 'nullable'
+                : 'required_with:government_card_no,designation,sehat_sahulat_visit_no,sehat_sahulat_patient_id',
             'government_card_no' => [
                 'nullable',
-                function ($attribute, $value, $fail) use ($request) {
-                    if ($request->government_department_id && $request->government_department_id != 95 && empty($value)) {
+                function ($attribute, $value, $fail) use ($request, $entitlementIsLocked) {
+                    if (! $entitlementIsLocked && $request->government_department_id && $request->government_department_id != 95 && empty($value)) {
                         $fail('The government card no field is required.');
                     }
                 },
             ],
             'designation' => [
                 'nullable',
-                function ($attribute, $value, $fail) use ($request) {
-                    if ($request->government_department_id && $request->government_department_id != 95 && empty($value)) {
+                function ($attribute, $value, $fail) use ($request, $entitlementIsLocked) {
+                    if (! $entitlementIsLocked && $request->government_department_id && $request->government_department_id != 95 && empty($value)) {
                         $fail('The designation field is required.');
                     }
                 },
