@@ -13,6 +13,21 @@ class Patient extends Model
     use HasFactory;
     use SoftDeletes;
 
+    /**
+     * Attributes that decide whether a patient is entitled (government) or not.
+     * Only users with the "edit patient entitlement" permission may change them.
+     *
+     * @var list<string>
+     */
+    public const ENTITLEMENT_ATTRIBUTES = [
+        'government_non_gov',
+        'government_department_id',
+        'designation',
+        'government_card_no',
+        'sehat_sahulat_patient_id',
+        'sehat_sahulat_visit_no',
+    ];
+
     protected $fillable = [
         'user_id',
         'title',

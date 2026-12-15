@@ -30,6 +30,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'view patients',
             'create patients',
             'edit patients',
+            'edit patient entitlement',
             'delete patients',
             'view patient import archive',
 
@@ -192,6 +193,7 @@ class RolesAndPermissionsSeeder extends Seeder
                         'create chits',
                         'create invoices',
                         'create patients',
+                        'edit patients',
                         'view chits',
                         'view admissions',
                         'view invoices',
