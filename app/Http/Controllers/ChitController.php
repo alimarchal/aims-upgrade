@@ -218,8 +218,13 @@ class ChitController extends Controller
             }
             $ipd_opd = (int) $request->input('ipd_opd');
 
-            // Update patient details if Sehat Sahulat fields are present
-            if ($request->government_department_id == 95) {
+            // Update patient details if Sehat Sahulat fields are present.
+            // Without "edit patient entitlement" a chit may only refresh the Sehat Sahulat IDs
+            // of a patient who is already Sehat Sahulat, never make a patient entitled.
+            $isAlreadySehatSahulatPatient = $patient->government_non_gov && $patient->government_department_id == 95;
+
+            if ($request->government_department_id == 95
+                && ($request->user()->can('edit patient entitlement') || $isAlreadySehatSahulatPatient)) {
                 $patient->update([
                     'sehat_sahulat_visit_no' => $request->sehat_sahulat_visit_no,
                     'sehat_sahulat_patient_id' => $request->sehat_sahulat_patient_id,

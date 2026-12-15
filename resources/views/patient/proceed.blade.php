@@ -421,4 +421,6 @@
             }
     </script>
     @endsection
+
+    <x-inspect-guard />
 </x-app-layout>

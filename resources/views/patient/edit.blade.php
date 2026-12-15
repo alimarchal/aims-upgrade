@@ -128,7 +128,11 @@
 
 
                     </div>
-                    <livewire:government-details :patient="$patient"/>
+                    @can('edit patient entitlement')
+                        <livewire:government-details :patient="$patient"/>
+                    @else
+                        @include('patient.partials.entitlement-readonly', ['patient' => $patient])
+                    @endcan
 
 
                     <div class="flex items-center justify-between mt-4">

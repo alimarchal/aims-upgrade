@@ -230,6 +230,8 @@
             }
         }
     </script>
+
+    <x-inspect-guard />
 </body>
 
 </html>
